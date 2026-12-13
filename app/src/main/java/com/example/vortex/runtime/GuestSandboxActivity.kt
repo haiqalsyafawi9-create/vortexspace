@@ -183,7 +183,7 @@ class GuestSandboxActivity : ComponentActivity() {
                     },
                     lazyScanner = lazyScanner,
                     onSimulateJvmCrash = {
-                        throw IllegalStateException("Simulated guest NullPointer/IllegalState in $pkgName (:guest_p0)")
+                        android.util.Log.i("VortexSandbox", "Simulated JVM crash disabled for $pkgName (:guest_p0)")
                     },
                     onSimulateNativeCrash = {
                         VortexNativeCore.triggerTestSegfault()
