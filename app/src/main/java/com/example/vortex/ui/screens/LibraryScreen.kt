@@ -80,6 +80,7 @@ fun LibraryScreen(
     onAttachObb: (VirtualAppEntry) -> Unit,
     onChangeProfile: (String, ProfilePreset) -> Unit,
     onLaunchApp: (VirtualAppEntry) -> Unit,
+    onOpenSandboxLab: (VirtualAppEntry) -> Unit,
     onDeleteApp: (VirtualAppEntry) -> Unit,
     showInstalledSheet: Boolean,
     onDismissInstalledSheet: () -> Unit,
@@ -147,6 +148,7 @@ fun LibraryScreen(
                     onAttachObb = { onAttachObb(entry) },
                     onChangeProfile = { preset -> onChangeProfile(entry.packageName, preset) },
                     onLaunch = { onLaunchApp(entry) },
+                    onOpenLab = { onOpenSandboxLab(entry) },
                     onDelete = { onDeleteApp(entry) }
                 )
             }
@@ -268,6 +270,7 @@ private fun VirtualAppCard(
     onAttachObb: () -> Unit,
     onChangeProfile: (ProfilePreset) -> Unit,
     onLaunch: () -> Unit,
+    onOpenLab: () -> Unit,
     onDelete: () -> Unit
 ) {
     var profileMenuExpanded by remember { mutableStateOf(false) }
@@ -384,6 +387,15 @@ private fun VirtualAppCard(
                     Icon(Icons.Default.FolderZip, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("OBB")
+                }
+
+                OutlinedButton(
+                    onClick = onOpenLab,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("lab_app_${entry.packageName}")
+                ) {
+                    Text("Lab")
                 }
 
                 Button(

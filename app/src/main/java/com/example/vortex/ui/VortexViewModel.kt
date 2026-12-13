@@ -201,10 +201,26 @@ class VortexViewModel(application: Application) : AndroidViewModel(application) 
             repository.markLaunched(entry.packageName)
             refreshStorageMetrics()
         }
+        return Intent(getApplication(), com.example.vortex.runtime.GuestBootActivity::class.java).apply {
+            putExtra(GuestSessionBridge.EXTRA_PACKAGE_NAME, entry.packageName)
+            putExtra(GuestSessionBridge.EXTRA_DISPLAY_NAME, entry.displayName)
+            putExtra(GuestSessionBridge.EXTRA_APK_PATH, entry.apkPath)
+            putExtra(GuestSessionBridge.EXTRA_SOURCE_TYPE, entry.sourceType.name)
+            putExtra(GuestSessionBridge.EXTRA_VIRTUAL_SPACE_NAME, settings.virtualSpaceName)
+            putExtra(GuestSessionBridge.EXTRA_PROFILE_NAME, entry.activeProfile.name)
+            putExtra(GuestSessionBridge.EXTRA_PREFERRED_ABI, settings.preferredAbi)
+            putExtra(GuestSessionBridge.EXTRA_IO_REDIRECT, settings.ioRedirectionEnabled)
+            putExtra(GuestSessionBridge.EXTRA_MEMORY_SCANNER_ENABLED, settings.memoryScannerEnabled)
+        }
+    }
+
+    fun buildSandboxLabIntent(entry: VirtualAppEntry): Intent {
+        val settings = uiState.value.settings
         return Intent(getApplication(), GuestSandboxActivity::class.java).apply {
             putExtra(GuestSessionBridge.EXTRA_PACKAGE_NAME, entry.packageName)
             putExtra(GuestSessionBridge.EXTRA_DISPLAY_NAME, entry.displayName)
             putExtra(GuestSessionBridge.EXTRA_APK_PATH, entry.apkPath)
+            putExtra(GuestSessionBridge.EXTRA_SOURCE_TYPE, entry.sourceType.name)
             putExtra(GuestSessionBridge.EXTRA_VIRTUAL_SPACE_NAME, settings.virtualSpaceName)
             putExtra(GuestSessionBridge.EXTRA_PROFILE_NAME, entry.activeProfile.name)
             putExtra(GuestSessionBridge.EXTRA_PREFERRED_ABI, settings.preferredAbi)

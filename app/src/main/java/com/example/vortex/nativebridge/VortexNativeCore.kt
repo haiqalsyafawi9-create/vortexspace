@@ -90,6 +90,10 @@ object VortexNativeCore {
         return if (isNativeLoaded) nativeGetAbiArch() else (android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: "arm64-v8a")
     }
 
+    fun exemptHiddenApis(): Boolean {
+        return if (isNativeLoaded) runCatching { nativeExemptHiddenApis() }.getOrDefault(false) else false
+    }
+
     private external fun nativeClearRedirectRules()
     private external fun nativeAddRedirectRule(sourcePrefix: String, targetPrefix: String)
     private external fun nativeInstallIoHooks(): Boolean
@@ -98,4 +102,5 @@ object VortexNativeCore {
     private external fun nativeInstallCrashGuard(crashReportPath: String)
     private external fun nativeTriggerTestSegfault()
     private external fun nativeGetAbiArch(): String
+    private external fun nativeExemptHiddenApis(): Boolean
 }

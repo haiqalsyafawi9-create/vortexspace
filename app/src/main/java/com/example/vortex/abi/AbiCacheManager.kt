@@ -30,46 +30,69 @@ class AbiCacheManager(private val context: Context) {
     fun getPackageDexOptDir(packageName: String): File =
         File(File(getCacheRoot(), packageName), "oat").apply { mkdirs() }
 
-    fun inspectApkAbis(apkPath: String): List<String> {
-        val file = File(apkPath)
-        if (!file.exists() || !file.canRead()) return emptyList()
-        return runCatching {
-            ZipFile(file).use { zip ->
-                zip.entries().asSequence()
-                    .mapNotNull { entry ->
-                        val name = entry.name
-                        if (name.startsWith("lib/") && name.endsWith(".so")) {
-                            name.split("/").getOrNull(1)
-                        } else null
-                    }
-                    .distinct()
-                    .toList()
+    fun inspectApkAbis(apkPath: String): List<String> = inspectApkAbis(listOf(apkPath))
+
+    fun inspectApkAbis(apkPaths: List<String>): List<String> {
+        val abis = linkedSetOf<String>()
+        for (apkPath in apkPaths) {
+            val file = File(apkPath)
+            if (!file.exists() || !file.canRead()) continue
+            runCatching {
+                ZipFile(file).use { zip ->
+                    zip.entries().asSequence()
+                        .forEach { entry ->
+                            val name = entry.name
+                            if (name.startsWith("lib/") && name.endsWith(".so")) {
+                                name.split("/").getOrNull(1)?.let { abis.add(it) }
+                            }
+                        }
+                }
             }
-        }.getOrDefault(emptyList())
+        }
+        return abis.toList()
     }
 
     fun selectBestAbi(availableInApk: List<String>, preferredOverride: String): String {
-        val deviceAbis = Build.SUPPORTED_ABIS.toList()
-        if (availableInApk.isEmpty()) {
-            return deviceAbis.firstOrNull() ?: preferredOverride
+        val is64BitProcess = runCatching { android.os.Process.is64Bit() }.getOrNull()
+        val bitMatchedAbis = when (is64BitProcess) {
+            true -> Build.SUPPORTED_64_BIT_ABIS.toList().ifEmpty { Build.SUPPORTED_ABIS.toList() }
+            false -> Build.SUPPORTED_32_BIT_ABIS.toList().ifEmpty { Build.SUPPORTED_ABIS.toList() }
+            null -> Build.SUPPORTED_ABIS.toList()
         }
-        if (preferredOverride in availableInApk && preferredOverride in deviceAbis) {
+        val allDeviceAbis = Build.SUPPORTED_ABIS.toList()
+
+        if (availableInApk.isEmpty()) {
+            return bitMatchedAbis.firstOrNull() ?: allDeviceAbis.firstOrNull() ?: preferredOverride
+        }
+        if (preferredOverride in availableInApk && preferredOverride in bitMatchedAbis) {
             return preferredOverride
         }
-        return deviceAbis.firstOrNull { it in availableInApk } ?: availableInApk.first()
+        bitMatchedAbis.firstOrNull { it in availableInApk }?.let { return it }
+
+        // Only match opposite bitness if same-bitness ABIs aren't in the APK
+        if (preferredOverride in availableInApk && preferredOverride in allDeviceAbis) {
+            return preferredOverride
+        }
+        return allDeviceAbis.firstOrNull { it in availableInApk } ?: availableInApk.first()
     }
 
     /**
-     * Extracts ONLY the selected ABI native libraries (.so) and skips extraction if
-     * the cached stamp file matches the APK's lastModified & length.
+     * Extracts ONLY the selected ABI native libraries (.so) across base/split APKs
+     * and skips extraction if the cached stamp matches all APK lengths & timestamps.
      */
     fun prepareArtifactsIfNeeded(
         packageName: String,
         apkPath: String,
         preferredAbi: String = "arm64-v8a"
+    ): AbiPreparationResult = prepareArtifactsForApks(packageName, listOf(apkPath), preferredAbi)
+
+    fun prepareArtifactsForApks(
+        packageName: String,
+        apkPaths: List<String>,
+        preferredAbi: String = "arm64-v8a"
     ): AbiPreparationResult {
-        val apkFile = File(apkPath)
-        val availableAbis = inspectApkAbis(apkPath)
+        val existingApks = apkPaths.map { File(it) }.filter { it.exists() && it.canRead() }
+        val availableAbis = inspectApkAbis(apkPaths)
         val selectedAbi = selectBestAbi(availableAbis, preferredAbi)
         val libDir = getPackageLibDir(packageName, selectedAbi)
         val dexDir = getPackageDexOptDir(packageName)
@@ -83,7 +106,8 @@ class AbiCacheManager(private val context: Context) {
         }
 
         val stampFile = File(pkgRoot, "artifact.stamp")
-        val expectedStamp = "${selectedAbi}|${apkFile.length()}|${apkFile.lastModified()}"
+        val stampSig = existingApks.joinToString(",") { "${it.name}:${it.length()}:${it.lastModified()}" }
+        val expectedStamp = "$selectedAbi|$stampSig"
         if (stampFile.exists() && stampFile.readText() == expectedStamp) {
             val libBytes = folderBytes(libDir)
             val dexBytes = folderBytes(dexDir)
@@ -99,27 +123,31 @@ class AbiCacheManager(private val context: Context) {
         }
 
         var extractedCount = 0
-        if (apkFile.exists() && apkFile.canRead() && availableAbis.isNotEmpty()) {
-            runCatching {
-                val targetPrefix = "lib/$selectedAbi/"
-                ZipFile(apkFile).use { zip ->
-                    zip.entries().asSequence()
-                        .filter { !it.isDirectory && it.name.startsWith(targetPrefix) && it.name.endsWith(".so") }
-                        .forEach { entry ->
-                            val soName = entry.name.substringAfterLast('/')
-                            val outFile = File(libDir, soName)
-                            zip.getInputStream(entry).use { input ->
-                                outFile.outputStream().use { output ->
-                                    input.copyTo(output, bufferSize = 32 * 1024)
+        if (existingApks.isNotEmpty() && availableAbis.isNotEmpty()) {
+            val targetPrefix = "lib/$selectedAbi/"
+            for (apkFile in existingApks) {
+                runCatching {
+                    ZipFile(apkFile).use { zip ->
+                        zip.entries().asSequence()
+                            .filter { !it.isDirectory && it.name.startsWith(targetPrefix) && it.name.endsWith(".so") }
+                            .forEach { entry ->
+                                val soName = entry.name.substringAfterLast('/')
+                                val outFile = File(libDir, soName)
+                                zip.getInputStream(entry).use { input ->
+                                    outFile.outputStream().use { output ->
+                                        input.copyTo(output, bufferSize = 32 * 1024)
+                                    }
                                 }
+                                outFile.setReadable(true, false)
+                                outFile.setExecutable(true, true)
+                                extractedCount++
                             }
-                            extractedCount++
-                        }
+                    }
                 }
             }
         }
 
-        if (apkFile.exists()) {
+        if (existingApks.isNotEmpty()) {
             stampFile.writeText(expectedStamp)
         }
 

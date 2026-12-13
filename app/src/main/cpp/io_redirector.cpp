@@ -14,6 +14,7 @@
 #include <mutex>
 #include <shared_mutex>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -33,6 +34,7 @@ std::vector<RedirectRule> gRedirectRules;
 std::atomic<uint64_t> gRedirectHits{0};
 std::atomic<bool> gHooksInstalled{false};
 
+JavaVM* gJavaVm = nullptr;
 std::mutex gCrashMutex;
 std::string gCrashReportPath;
 struct sigaction gOldSigSegv{};
@@ -377,4 +379,56 @@ Java_com_example_vortex_nativebridge_VortexNativeCore_nativeGetAbiArch(
 #endif
 }
 
+JNIEXPORT jboolean JNICALL
+Java_com_example_vortex_nativebridge_VortexNativeCore_nativeExemptHiddenApis(
+    JNIEnv* /*env*/, jobject /*thiz*/) {
+    if (!gJavaVm) {
+        return JNI_FALSE;
+    }
+    std::atomic<bool> ok{false};
+    std::thread worker([&ok]() {
+        JNIEnv* tEnv = nullptr;
+        if (gJavaVm->AttachCurrentThread(&tEnv, nullptr) != JNI_OK || !tEnv) {
+            return;
+        }
+        jclass vmRuntimeCls = tEnv->FindClass("dalvik/system/VMRuntime");
+        if (vmRuntimeCls && !tEnv->ExceptionCheck()) {
+            jmethodID getRuntimeMid = tEnv->GetStaticMethodID(
+                vmRuntimeCls, "getRuntime", "()Ldalvik/system/VMRuntime;");
+            jmethodID setExemptionsMid = tEnv->GetMethodID(
+                vmRuntimeCls, "setHiddenApiExemptions", "([Ljava/lang/String;)V");
+            if (getRuntimeMid && setExemptionsMid && !tEnv->ExceptionCheck()) {
+                jobject runtime = tEnv->CallStaticObjectMethod(vmRuntimeCls, getRuntimeMid);
+                jclass strCls = tEnv->FindClass("java/lang/String");
+                if (runtime && strCls && !tEnv->ExceptionCheck()) {
+                    jstring prefix = tEnv->NewStringUTF("L");
+                    jobjectArray arr = tEnv->NewObjectArray(1, strCls, prefix);
+                    if (arr) {
+                        tEnv->CallVoidMethod(runtime, setExemptionsMid, arr);
+                        if (!tEnv->ExceptionCheck()) {
+                            ok.store(true, std::memory_order_release);
+                        }
+                        tEnv->DeleteLocalRef(arr);
+                    }
+                    if (prefix) tEnv->DeleteLocalRef(prefix);
+                    tEnv->DeleteLocalRef(strCls);
+                }
+                if (runtime) tEnv->DeleteLocalRef(runtime);
+            }
+            tEnv->DeleteLocalRef(vmRuntimeCls);
+        }
+        if (tEnv->ExceptionCheck()) {
+            tEnv->ExceptionClear();
+        }
+        gJavaVm->DetachCurrentThread();
+    });
+    worker.join();
+    return ok.load(std::memory_order_acquire) ? JNI_TRUE : JNI_FALSE;
+}
+
 } // extern "C"
+
+JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* /*reserved*/) {
+    gJavaVm = vm;
+    return JNI_VERSION_1_6;
+}

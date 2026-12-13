@@ -277,6 +277,9 @@ private fun VortexSpaceRoot(viewModel: VortexViewModel) {
                             onLaunchApp = { entry ->
                                 context.startActivity(viewModel.buildLaunchIntent(entry))
                             },
+                            onOpenSandboxLab = { entry ->
+                                context.startActivity(viewModel.buildSandboxLabIntent(entry))
+                            },
                             onDeleteApp = { entry ->
                                 viewModel.removeVirtualApp(entry)
                             },

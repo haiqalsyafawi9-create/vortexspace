@@ -2,6 +2,15 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- Standard normal (install-time) permissions needed by guest apps & games inside :guest_p0 -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="com.google.android.providers.gsf.permission.READ_GSERVICES" />
+
     <!-- Play-compliant package visibility: declare launcher intent query instead of QUERY_ALL_PACKAGES -->
     <queries>
         <intent>
@@ -33,7 +42,29 @@
             </intent-filter>
         </activity>
 
-        <!-- Isolated Guest Process Sandbox (:guest_p0) so guest crashes never kill the host UI -->
+        <!-- Bootstrapper in :guest_p0 that loads VirtualRuntimeEngine & starts StubProxyActivityP0 -->
+        <activity
+            android:name=".vortex.runtime.GuestBootActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:hardwareAccelerated="true"
+            android:noHistory="true"
+            android:process=":guest_p0"
+            android:taskAffinity="com.aistudio.vortexspace.guest.p0"
+            android:theme="@style/Theme.MyApplication" />
+
+        <!-- Stub Proxy Activity in :guest_p0 swapped at runtime for the real guest Activity -->
+        <activity
+            android:name=".vortex.runtime.StubProxyActivityP0"
+            android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize|fontScale|layoutDirection|density"
+            android:exported="false"
+            android:hardwareAccelerated="true"
+            android:launchMode="standard"
+            android:process=":guest_p0"
+            android:taskAffinity="com.aistudio.vortexspace.guest.p0"
+            android:theme="@style/Theme.MyApplication" />
+
+        <!-- Isolated Guest Sandbox Lab & Diagnostic Fallback (:guest_p0) -->
         <activity
             android:name=".vortex.runtime.GuestSandboxActivity"
             android:exported="false"
@@ -43,13 +74,10 @@
             android:taskAffinity="com.aistudio.vortexspace.guest.p0"
             android:theme="@style/Theme.MyApplication" />
 
-        <!-- Stub Proxy Activity in isolated process for component virtualization -->
-        <activity
-            android:name=".vortex.runtime.StubProxyActivityP0"
+        <service
+            android:name=".vortex.runtime.StubServiceP0"
             android:exported="false"
-            android:hardwareAccelerated="true"
-            android:process=":guest_p0"
-            android:theme="@style/Theme.MyApplication" />
+            android:process=":guest_p0" />
 
     </application>
 

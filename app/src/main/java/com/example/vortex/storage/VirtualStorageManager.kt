@@ -36,6 +36,22 @@ class VirtualStorageManager(private val context: Context) {
         return File(File(getDataRoot(virtualSpaceName), packageName), profileSub).apply { mkdirs() }
     }
 
+    /**
+     * Real POSIX internal storage (`filesDir`) for `/data/user/0/<pkg>`, supporting symlinks
+     * (e.g. Chromium `SingletonLock`), `chmod`, `flock`, SQLite WAL, and `code_cache`.
+     */
+    fun getPackageInternalDataDir(
+        virtualSpaceName: String,
+        packageName: String,
+        profile: ProfilePreset = ProfilePreset.CLEAN_DEFAULT
+    ): File {
+        val sanitized = virtualSpaceName.replace(Regex("[^A-Za-z0-9_-]"), "_").ifBlank { "VortexSpace" }
+        val profileSub = if (profile == ProfilePreset.ISOLATED_SAVE) "user_1" else "user_0"
+        return File(File(File(context.filesDir, "vortex_internal_$sanitized"), packageName), profileSub).apply {
+            mkdirs()
+        }
+    }
+
     fun getPackageObbDir(virtualSpaceName: String, packageName: String): File =
         File(getObbRoot(virtualSpaceName), packageName).apply { mkdirs() }
 
@@ -82,17 +98,18 @@ class VirtualStorageManager(private val context: Context) {
         packageName: String,
         profile: ProfilePreset
     ): List<Pair<String, String>> {
-        val virtualData = getPackageDataDir(virtualSpaceName, packageName, profile).absolutePath
+        val virtualExternalData = getPackageDataDir(virtualSpaceName, packageName, profile).absolutePath
+        val virtualInternalData = getPackageInternalDataDir(virtualSpaceName, packageName, profile).absolutePath
         val virtualObb = getPackageObbDir(virtualSpaceName, packageName).absolutePath
 
         val emulatedRoot = Environment.getExternalStorageDirectory()?.absolutePath ?: "/storage/emulated/0"
         val rules = listOf(
-            "$emulatedRoot/Android/data/$packageName" to virtualData,
-            "/sdcard/Android/data/$packageName" to virtualData,
+            "$emulatedRoot/Android/data/$packageName" to virtualExternalData,
+            "/sdcard/Android/data/$packageName" to virtualExternalData,
             "$emulatedRoot/Android/obb/$packageName" to virtualObb,
             "/sdcard/Android/obb/$packageName" to virtualObb,
-            "/data/user/0/$packageName" to virtualData,
-            "/data/data/$packageName" to virtualData
+            "/data/user/0/$packageName" to virtualInternalData,
+            "/data/data/$packageName" to virtualInternalData
         )
 
         VortexNativeCore.clearRedirectRules()

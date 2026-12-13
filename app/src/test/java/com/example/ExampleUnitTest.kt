@@ -1,5 +1,6 @@
 package com.example
 
+import com.example.vortex.engine.AxmlManifestParser
 import com.example.vortex.memscan.LazyMemoryScannerController
 import com.example.vortex.model.ProfilePreset
 import com.example.vortex.nativebridge.VortexNativeCore
@@ -10,6 +11,8 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 class ExampleUnitTest {
 
@@ -54,5 +57,13 @@ class ExampleUnitTest {
     fun profileExtra_defaultsSafelyOnInvalidInput() {
         assertEquals(ProfilePreset.CLEAN_DEFAULT, CrashLogParser.profileFromExtra("UNKNOWN"))
         assertEquals(ProfilePreset.ISOLATED_SAVE, CrashLogParser.profileFromExtra("ISOLATED_SAVE"))
+    }
+
+    @Test
+    fun axmlParser_handlesTruncatedOrEmptyGracefully() {
+        val tiny = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putInt(0x00080003).putInt(8).array()
+        val parsed = AxmlManifestParser.parseAxml(tiny)
+        assertNotNull(parsed)
+        assertEquals(null, parsed!!.launcherActivityClassName)
     }
 }

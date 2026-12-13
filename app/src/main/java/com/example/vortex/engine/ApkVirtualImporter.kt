@@ -16,6 +16,7 @@ import com.example.vortex.model.VirtualAppEntry
 import com.example.vortex.storage.VirtualStorageManager
 import java.io.File
 import java.util.UUID
+import java.util.zip.ZipFile
 
 /**
  * Parses external .apk files (without installing to the host OS) and queries
@@ -59,10 +60,13 @@ class ApkVirtualImporter(
         } ?: error("Gagal membaca file APK dari URI yang dipilih")
 
         val pkgInfo = getPackageArchiveInfoCompat(tempFile.absolutePath)
-            ?: run {
-                tempFile.delete()
-                error("File bukan APK Android yang valid atau manifest rusak")
-            }
+        if (pkgInfo == null) {
+            return@runCatching importSplitBundleOrThrow(
+                stagingFile = tempFile,
+                virtualSpaceName = virtualSpaceName,
+                preferredAbi = preferredAbi
+            )
+        }
 
         val appInfo = pkgInfo.applicationInfo
         appInfo?.sourceDir = tempFile.absolutePath
@@ -70,8 +74,12 @@ class ApkVirtualImporter(
 
         val pkgName = pkgInfo.packageName ?: error("Package name tidak ditemukan dalam APK")
         val finalApk = File(getApkVaultDir(), "$pkgName.apk")
-        if (finalApk.exists()) finalApk.delete()
+        if (finalApk.exists()) {
+            finalApk.setWritable(true)
+            finalApk.delete()
+        }
         tempFile.renameTo(finalApk)
+        finalApk.setReadOnly()
 
         val label = appInfo?.loadLabel(context.packageManager)?.toString()?.takeIf { it.isNotBlank() }
             ?: pkgName
@@ -132,16 +140,12 @@ class ApkVirtualImporter(
                 val appInfo = info.activityInfo?.applicationInfo ?: return@mapNotNull null
                 val pkg = appInfo.packageName
                 if (pkg == context.packageName) return@mapNotNull null
-                // Skip pure system core apps unless they are user-installed or games
-                val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
-                val isUpdatedSystem = (appInfo.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
                 val isGame = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     appInfo.category == ApplicationInfo.CATEGORY_GAME
                 } else {
                     @Suppress("DEPRECATION")
                     (appInfo.flags and ApplicationInfo.FLAG_IS_GAME) != 0
                 }
-                if (isSystem && !isUpdatedSystem && !isGame) return@mapNotNull null
 
                 val pkgInfo = runCatching {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -223,7 +227,157 @@ class ApkVirtualImporter(
 
     fun deleteStoredApkIfExternal(entry: VirtualAppEntry) {
         if (entry.sourceType == ImportSource.EXTERNAL_APK) {
-            File(entry.apkPath).delete()
+            val apkFile = File(entry.apkPath)
+            val parent = apkFile.parentFile
+            if (parent != null && parent.name == "bundle_${entry.packageName}") {
+                parent.deleteRecursively()
+            } else {
+                apkFile.delete()
+            }
+        }
+    }
+
+    private fun importSplitBundleOrThrow(
+        stagingFile: File,
+        virtualSpaceName: String,
+        preferredAbi: String
+    ): VirtualAppEntry {
+        val tempBundleDir = File(getApkVaultDir(), "staging_bundle_${System.currentTimeMillis()}").apply {
+            mkdirs()
+        }
+        val extractedApks = mutableListOf<File>()
+        val extractedObbs = mutableListOf<File>()
+
+        return try {
+            ZipFile(stagingFile).use { zip ->
+                val entries = zip.entries().asSequence().filter { !it.isDirectory }.toList()
+                val apkEntries = entries.filter { it.name.endsWith(".apk", ignoreCase = true) }
+                if (apkEntries.isEmpty()) {
+                    error("File bukan APK Android yang valid atau tidak berisi APK di dalam arsip")
+                }
+
+                apkEntries.forEach { entry ->
+                    val name = entry.name.substringAfterLast('/')
+                    val out = File(tempBundleDir, name)
+                    zip.getInputStream(entry).use { input ->
+                        out.outputStream().use { output -> input.copyTo(output, bufferSize = 64 * 1024) }
+                    }
+                    extractedApks.add(out)
+                }
+
+                entries.filter { it.name.endsWith(".obb", ignoreCase = true) }.forEach { entry ->
+                    val name = entry.name.substringAfterLast('/')
+                    val out = File(tempBundleDir, name)
+                    zip.getInputStream(entry).use { input ->
+                        out.outputStream().use { output -> input.copyTo(output, bufferSize = 64 * 1024) }
+                    }
+                    extractedObbs.add(out)
+                }
+            }
+            stagingFile.delete()
+
+            // Find the base APK (the one with <application>/<activity> manifest, preferring base.apk)
+            val sortedCandidates = extractedApks.sortedBy { file ->
+                when {
+                    file.name.equals("base.apk", ignoreCase = true) -> 0
+                    !file.name.startsWith("split_", ignoreCase = true) &&
+                        !file.name.startsWith("config.", ignoreCase = true) -> 1
+                    else -> 2
+                }
+            }
+
+            var basePkgInfo: PackageInfo? = null
+            var baseApk: File? = null
+            for (candidate in sortedCandidates) {
+                val info = getPackageArchiveInfoCompat(candidate.absolutePath)
+                if (info != null && !(info.activities.isNullOrEmpty() && info.applicationInfo == null)) {
+                    basePkgInfo = info
+                    baseApk = candidate
+                    break
+                }
+            }
+            if (basePkgInfo == null || baseApk == null) {
+                baseApk = sortedCandidates.first()
+                basePkgInfo = getPackageArchiveInfoCompat(baseApk.absolutePath)
+                    ?: error("Manifest base APK dalam bundle tidak valid")
+            }
+
+            val pkgName = basePkgInfo.packageName ?: error("Package name tidak ditemukan dalam APK bundle")
+            val finalBundleDir = File(getApkVaultDir(), "bundle_$pkgName")
+            if (finalBundleDir.exists()) {
+                finalBundleDir.walkTopDown().forEach { it.setWritable(true) }
+                finalBundleDir.deleteRecursively()
+            }
+            finalBundleDir.mkdirs()
+
+            val finalApks = mutableListOf<File>()
+            var finalBaseApk = File(finalBundleDir, baseApk.name)
+            extractedApks.forEach { apk ->
+                val targetName = if (apk == baseApk) "base.apk" else apk.name
+                val dest = File(finalBundleDir, targetName)
+                apk.renameTo(dest)
+                dest.setReadOnly()
+                finalApks.add(dest)
+                if (apk == baseApk) finalBaseApk = dest
+            }
+
+            storageManager.getPackageDataDir(virtualSpaceName, pkgName, ProfilePreset.CLEAN_DEFAULT)
+            val obbDir = storageManager.getPackageObbDir(virtualSpaceName, pkgName)
+            extractedObbs.forEach { obb ->
+                val destObb = File(obbDir, obb.name)
+                if (destObb.exists()) destObb.delete()
+                obb.renameTo(destObb)
+            }
+            tempBundleDir.deleteRecursively()
+
+            val appInfo = basePkgInfo.applicationInfo
+            appInfo?.sourceDir = finalBaseApk.absolutePath
+            appInfo?.publicSourceDir = finalBaseApk.absolutePath
+            val label = appInfo?.loadLabel(context.packageManager)?.toString()?.takeIf { it.isNotBlank() }
+                ?: pkgName
+            val verName = basePkgInfo.versionName ?: "1.0"
+            val verCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                basePkgInfo.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                basePkgInfo.versionCode.toLong()
+            }
+            val componentCount = (basePkgInfo.activities?.size ?: 0) +
+                (basePkgInfo.services?.size ?: 0) +
+                (basePkgInfo.providers?.size ?: 0)
+
+            val orderedApks = listOf(finalBaseApk.absolutePath) +
+                finalApks.filter { it != finalBaseApk }.map { it.absolutePath }
+            val abiResult = abiCacheManager.prepareArtifactsForApks(pkgName, orderedApks, preferredAbi)
+            val (obbCount, obbBytes) = storageManager.countObbFiles(virtualSpaceName, pkgName)
+            val dataBytes = storageManager.calculateFolderSize(
+                storageManager.getPackageDataDir(virtualSpaceName, pkgName)
+            )
+
+            VirtualAppEntry(
+                id = UUID.randomUUID().toString(),
+                packageName = pkgName,
+                displayName = label,
+                versionName = verName,
+                versionCode = verCode,
+                sourceType = ImportSource.EXTERNAL_APK,
+                apkPath = finalBaseApk.absolutePath,
+                primaryAbi = abiResult.selectedAbi,
+                supportedAbisInApk = abiResult.availableAbisInApk,
+                componentCount = componentCount,
+                obbFileCount = obbCount,
+                obbTotalBytes = obbBytes,
+                dataTotalBytes = dataBytes,
+                dexCacheBytes = abiResult.dexCacheBytes,
+                nativeLibBytes = abiResult.nativeLibBytes,
+                activeProfile = ProfilePreset.CLEAN_DEFAULT,
+                lastLaunchedEpochMs = null,
+                launchCount = 0
+            )
+        } catch (t: Throwable) {
+            stagingFile.delete()
+            tempBundleDir.deleteRecursively()
+            throw t
         }
     }
 

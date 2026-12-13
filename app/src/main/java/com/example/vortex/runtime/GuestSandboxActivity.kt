@@ -110,6 +110,12 @@ class GuestSandboxActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        recreate()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -117,11 +123,15 @@ class GuestSandboxActivity : ComponentActivity() {
         val pkgName = intent.getStringExtra(GuestSessionBridge.EXTRA_PACKAGE_NAME) ?: "com.guest.sandbox"
         val displayName = intent.getStringExtra(GuestSessionBridge.EXTRA_DISPLAY_NAME) ?: "Guest Runtime"
         val apkPath = intent.getStringExtra(GuestSessionBridge.EXTRA_APK_PATH).orEmpty()
+        val srcRaw = intent.getStringExtra(GuestSessionBridge.EXTRA_SOURCE_TYPE)
+        val sourceType = runCatching { com.example.vortex.model.ImportSource.valueOf(srcRaw ?: "") }
+            .getOrDefault(com.example.vortex.model.ImportSource.EXTERNAL_APK)
         val virtualSpaceName = intent.getStringExtra(GuestSessionBridge.EXTRA_VIRTUAL_SPACE_NAME) ?: "VortexSpace"
         val profile = CrashLogParser.profileFromExtra(intent.getStringExtra(GuestSessionBridge.EXTRA_PROFILE_NAME))
         val preferredAbi = intent.getStringExtra(GuestSessionBridge.EXTRA_PREFERRED_ABI) ?: "arm64-v8a"
         val ioRedirectEnabled = intent.getBooleanExtra(GuestSessionBridge.EXTRA_IO_REDIRECT, true)
         val memoryScannerEnabled = intent.getBooleanExtra(GuestSessionBridge.EXTRA_MEMORY_SCANNER_ENABLED, false)
+        val fallbackReason = intent.getStringExtra(VirtualRuntimeEngine.EXTRA_FALLBACK_REASON)
 
         val storageManager = VirtualStorageManager(this)
         val abiCacheManager = AbiCacheManager(this)
@@ -138,11 +148,18 @@ class GuestSandboxActivity : ComponentActivity() {
             emptyList()
         }
 
-        // 3. Prepare ABI cache & attempt DexClassLoader verification
-        val abiPrep = abiCacheManager.prepareArtifactsIfNeeded(pkgName, apkPath, preferredAbi)
-        val dexOptDir = abiCacheManager.getPackageDexOptDir(pkgName)
-        val libDir = abiCacheManager.getPackageLibDir(pkgName, abiPrep.selectedAbi)
-        val dexReady = initGuestDexClassLoader(apkPath, dexOptDir, libDir)
+        // 3. Reuse active runtime if already prepared by GuestBootActivity, or prepare quickly
+        val existingRuntime = VirtualRuntimeEngine.activeRuntime?.takeIf {
+            it.request.packageName == pkgName
+        }
+        val selectedGuestAbi = existingRuntime?.selectedAbi ?: preferredAbi
+        val extractedSoCount = existingRuntime?.extractedSoCount ?: 0
+        val dexReady = existingRuntime != null || initGuestDexClassLoader(
+            apkPath,
+            abiCacheManager.getPackageDexOptDir(pkgName),
+            abiCacheManager.getPackageLibDir(pkgName, selectedGuestAbi)
+        )
+        val reusedAbiCache = existingRuntime != null
 
         // Ensure guest direct buffer is initialized
         guestNativeHeapBuffer.getInt(OFFSET_COINS)
@@ -152,17 +169,26 @@ class GuestSandboxActivity : ComponentActivity() {
                 GuestSandboxScreen(
                     packageName = pkgName,
                     displayName = displayName,
+                    sourceType = sourceType,
+                    fallbackReason = fallbackReason,
                     virtualSpaceName = virtualSpaceName,
                     profile = profile,
                     processPid = Process.myPid(),
                     activeAbi = VortexNativeCore.getAbiArch(),
-                    selectedGuestAbi = abiPrep.selectedAbi,
+                    selectedGuestAbi = selectedGuestAbi,
                     dexReady = dexReady,
-                    reusedAbiCache = abiPrep.reusedExistingCache,
-                    extractedSoCount = abiPrep.extractedLibCount,
+                    reusedAbiCache = reusedAbiCache,
+                    extractedSoCount = extractedSoCount,
                     ioRedirectEnabled = ioRedirectEnabled,
                     boundRuleCount = boundRules.size,
                     memoryScannerEnabled = memoryScannerEnabled,
+                    onLaunchInstalledHostFallback = {
+                        val hostIntent = packageManager.getLaunchIntentForPackage(pkgName)
+                        if (hostIntent != null) {
+                            hostIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            startActivity(hostIntent)
+                        }
+                    },
                     readCoins = { guestNativeHeapBuffer.getInt(OFFSET_COINS) },
                     writeCoins = { v -> guestNativeHeapBuffer.putInt(OFFSET_COINS, v) },
                     readHp = { guestNativeHeapBuffer.getInt(OFFSET_HP) },
@@ -183,7 +209,7 @@ class GuestSandboxActivity : ComponentActivity() {
                     },
                     lazyScanner = lazyScanner,
                     onSimulateJvmCrash = {
-                        android.util.Log.i("VortexSandbox", "Simulated JVM crash disabled for $pkgName (:guest_p0)")
+                        throw IllegalStateException("Simulated guest NullPointer/IllegalState in $pkgName (:guest_p0)")
                     },
                     onSimulateNativeCrash = {
                         VortexNativeCore.triggerTestSegfault()
@@ -273,6 +299,8 @@ class GuestSandboxActivity : ComponentActivity() {
 private fun GuestSandboxScreen(
     packageName: String,
     displayName: String,
+    sourceType: com.example.vortex.model.ImportSource,
+    fallbackReason: String?,
     virtualSpaceName: String,
     profile: ProfilePreset,
     processPid: Int,
@@ -284,6 +312,7 @@ private fun GuestSandboxScreen(
     ioRedirectEnabled: Boolean,
     boundRuleCount: Int,
     memoryScannerEnabled: Boolean,
+    onLaunchInstalledHostFallback: () -> Unit,
     readCoins: () -> Int,
     writeCoins: (Int) -> Unit,
     readHp: () -> Int,
@@ -365,6 +394,45 @@ private fun GuestSandboxScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            if (!fallbackReason.isNullOrBlank()) {
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.Warning,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Diagnostik Peluncuran Tamu", style = MaterialTheme.typography.titleMedium)
+                        }
+                        Text(
+                            text = fallbackReason,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (sourceType == com.example.vortex.model.ImportSource.INSTALLED_APP) {
+                            Button(
+                                onClick = onLaunchInstalledHostFallback,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("guest_host_fallback_btn")
+                            ) {
+                                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Buka Aplikasi di Host OS (Fallback)")
+                            }
+                        }
+                    }
+                }
+            }
+
             // Runtime Status Banner
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
