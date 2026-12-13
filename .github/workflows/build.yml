@@ -18,12 +18,16 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Set up Android SDK & NDK
-        uses: android-actions/setup-android@v3
-        with:
-          api-level: 36
-          build-tools: '36.0.0'
-          ndk: '27.0.12077973'
+      - name: Setup Android SDK & NDK
+        run: |
+          SDK_ROOT="/usr/local/lib/android/sdk"
+          echo "sdk.dir=$SDK_ROOT" > local.properties
+          SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -name "sdkmanager" -type f | head -n 1)
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
+            "platform-tools" \
+            "platforms;android-36" \
+            "build-tools;36.0.0" \
+            "ndk;27.0.12077973"
 
       - name: Prepare environment & gradlew
         run: |
