@@ -29,10 +29,21 @@ jobs:
             "build-tools;36.0.0" \
             "ndk;27.0.12077973"
 
-      - name: Prepare environment & gradlew
+      - name: Prepare environment, debug keystore & gradlew
         run: |
           chmod +x gradlew
           if [ ! -f .env ] && [ -f .env.example ]; then cp .env.example .env; fi
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair \
+              -keystore debug.keystore \
+              -storepass android \
+              -keypass android \
+              -alias androiddebugkey \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
 
       - name: Build Debug APK
         run: ./gradlew assembleDebug
