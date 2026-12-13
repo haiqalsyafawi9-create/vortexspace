@@ -1,0 +1,6 @@
+{
+  "name": "VortexSpace",
+  "description": "Isolated Android virtual space workbench for game APK sandboxing, IO redirection, ABI cache management, and lazy-loaded memory diagnostics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
