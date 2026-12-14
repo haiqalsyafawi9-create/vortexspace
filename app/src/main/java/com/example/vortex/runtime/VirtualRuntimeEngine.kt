@@ -1839,7 +1839,8 @@ class VirtualInstrumentation(
             val resolvedClass = when {
                 className != null && className != StubProxyActivityP0::class.java.name -> className
                 !targetGuestClass.isNullOrBlank() -> targetGuestClass
-                else -> return base.newActivity(cl, className, intent)
+                else -> appendVortexTrace("VRE", "newActivity cl=$cl class=$className")
+        return base.newActivity(cl, className, intent)
             }
             return runCatching {
                 VirtualRuntimeEngine.instantiateActivityCompat(
@@ -2281,5 +2282,15 @@ class VirtualInstrumentation(
             cur = cur.superclass
         }
         return null
+    }
+}
+
+
+internal fun appendVortexTrace(tag: String, msg: String) {
+    runCatching {
+        val f = java.io.File("/storage/emulated/0/Android_VortexSpace/vortex_trace.log")
+        f.parentFile?.mkdirs()
+        val ts = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.US).format(java.util.Date())
+        f.appendText("[$ts][PID=${android.os.Process.myPid()}][$tag] $msg\n")
     }
 }
