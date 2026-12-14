@@ -121,9 +121,36 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         ensureExternalStorageReady()
-        super.onResume()
         viewModel.scanForCrashFiles()
         viewModel.refreshStorageMetrics()
+    }
+
+    private fun ensureExternalStorageReady() {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R &&
+            !android.os.Environment.isExternalStorageManager()
+        ) {
+            try {
+                val intent = android.content.Intent(
+                    android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                    android.net.Uri.parse("package:$packageName")
+                )
+                startActivity(intent)
+            } catch (_: Exception) {
+                try {
+                    startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                } catch (_: Exception) {
+                }
+            }
+            return
+        }
+        try {
+            val storageManager = com.example.vortex.storage.VirtualStorageManager(applicationContext)
+            val spaceName = viewModel.uiState.value.virtualSpaceName.ifBlank { "VortexSpace" }
+            storageManager.getVirtualRoot(spaceName)
+            storageManager.getDataRoot(spaceName)
+            storageManager.getObbRoot(spaceName)
+        } catch (_: Exception) {
+        }
     }
 
     override fun onDestroy() {
