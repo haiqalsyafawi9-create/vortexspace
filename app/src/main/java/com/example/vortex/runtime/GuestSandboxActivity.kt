@@ -118,6 +118,7 @@ class GuestSandboxActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        traceGuest("onCreate start pkg=$pkgName")
         enableEdgeToEdge()
 
         val pkgName = intent.getStringExtra(GuestSessionBridge.EXTRA_PACKAGE_NAME) ?: "com.guest.sandbox"
@@ -225,6 +226,16 @@ class GuestSandboxActivity : ComponentActivity() {
                     }
                 )
             }
+        }
+    }
+
+
+    private fun traceGuest(msg: String) {
+        runCatching {
+            val f = java.io.File("/storage/emulated/0/Android_VortexSpace/vortex_trace.log")
+            f.parentFile?.mkdirs()
+            val ts = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.US).format(java.util.Date())
+            f.appendText("[$ts][PID=${android.os.Process.myPid()}] $msg\n")
         }
     }
 
