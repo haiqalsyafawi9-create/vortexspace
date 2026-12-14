@@ -73,9 +73,11 @@ class GuestBootActivity : ComponentActivity() {
         }
 
         lifecycleScope.launch {
+            appendVortexTrace("Boot", "prepareSession start pkg=${req.packageName}")
             val prepResult = withContext(Dispatchers.IO) {
                 VirtualRuntimeEngine.prepareSession(applicationContext, req)
             }
+            appendVortexTrace("Boot", "prepareSession done ok=${prepResult.isSuccess}")
 
             prepResult.onSuccess { prepared ->
                 if (!prepared.instrumentationHooked) {
@@ -84,13 +86,16 @@ class GuestBootActivity : ComponentActivity() {
                 }
 
                 // Run ContentProviders, Application.onCreate(), and Activity attachBaseContext probe on Main Thread
-                val mainThreadResult = VirtualRuntimeEngine.initializeGuestMainThreadAndPreflight(prepared)
+                appendVortexTrace("Boot", "preflight start hooked=${prepared.instrumentationHooked}")
+                    val mainThreadResult = VirtualRuntimeEngine.initializeGuestMainThreadAndPreflight(prepared)
+                    appendVortexTrace("Boot", "preflight done ok=${mainThreadResult.isSuccess}")
                 mainThreadResult.onSuccess { readyRuntime ->
                     val targetActivity = readyRuntime.launcherActivityClass
                     if (!targetActivity.isNullOrBlank()) {
                         val launchIntent = Intent(this@GuestBootActivity, StubProxyActivityP0::class.java).apply {
                             putExtra(VirtualRuntimeEngine.EXTRA_TARGET_GUEST_ACTIVITY, targetActivity)
                         }
+                        appendVortexTrace("Boot", "startActivity StubProxy target=$targetActivity")
                         startActivity(launchIntent)
                         finish()
                     } else {
