@@ -38,6 +38,7 @@ class GuestBootActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        appendVortexTrace("Boot", "onCreate start")
         enableEdgeToEdge()
 
         val req = extractRequest(intent)
@@ -150,5 +151,15 @@ class GuestBootActivity : ComponentActivity() {
             ioRedirectEnabled = ioRedirectEnabled,
             memoryScannerEnabled = memoryScannerEnabled
         )
+    }
+}
+
+
+internal fun appendVortexTrace(tag: String, msg: String) {
+    runCatching {
+        val f = java.io.File("/storage/emulated/0/Android_VortexSpace/vortex_trace.log")
+        f.parentFile?.mkdirs()
+        val ts = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.US).format(java.util.Date())
+        f.appendText("[$ts][PID=${android.os.Process.myPid()}][$tag] $msg\n")
     }
 }
