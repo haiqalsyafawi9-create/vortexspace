@@ -8,6 +8,10 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
 import android.os.Bundle
+import android.net.Uri
+import android.os.Environment
+import android.provider.Settings
+import com.example.vortex.storage.VirtualStorageManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -92,6 +96,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        ensureExternalStorageReady()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
@@ -114,6 +119,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onResume() {
+        super.onResume()
+        ensureExternalStorageReady()
         super.onResume()
         viewModel.scanForCrashFiles()
         viewModel.refreshStorageMetrics()
