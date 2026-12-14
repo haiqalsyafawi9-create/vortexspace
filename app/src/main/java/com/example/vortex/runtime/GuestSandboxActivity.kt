@@ -118,7 +118,8 @@ class GuestSandboxActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        traceGuest("onCreate start pkg=$pkgName")
+        val initPkg = intent?.getStringExtra(GuestSessionBridge.EXTRA_PACKAGE_NAME) ?: "unknown"
+        traceGuest("onCreate start pkg=$initPkg")
         enableEdgeToEdge()
 
         val pkgName = intent.getStringExtra(GuestSessionBridge.EXTRA_PACKAGE_NAME) ?: "com.guest.sandbox"
