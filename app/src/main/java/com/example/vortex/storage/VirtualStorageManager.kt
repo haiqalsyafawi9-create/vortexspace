@@ -17,8 +17,10 @@ class VirtualStorageManager(private val context: Context) {
 
     fun getVirtualRoot(virtualSpaceName: String): File {
         val sanitized = virtualSpaceName.replace(Regex("[^A-Za-z0-9_-]"), "_").ifBlank { "VortexSpace" }
-        val baseExternal = context.getExternalFilesDir(null) ?: context.filesDir
-        return File(baseExternal, "Android_$sanitized").apply { mkdirs() }
+        val externalRoot = android.os.Environment.getExternalStorageDirectory()
+            ?: context.getExternalFilesDir(null)
+            ?: context.filesDir
+        return File(externalRoot, "Android_$sanitized").apply { mkdirs() }
     }
 
     fun getDataRoot(virtualSpaceName: String): File =

@@ -1,0 +1,29 @@
+[1mdiff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml[m
+[1mindex a4c54ca..cdce077 100644[m
+[1m--- a/app/src/main/AndroidManifest.xml[m
+[1m+++ b/app/src/main/AndroidManifest.xml[m
+[36m@@ -4,6 +4,7 @@[m
+ [m
+     <!-- Standard normal (install-time) permissions needed by guest apps & games inside :guest_p0 -->[m
+     <uses-permission android:name="android.permission.INTERNET" />[m
+[32m+[m[32m        <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />[m
+     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />[m
+     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />[m
+     <uses-permission android:name="android.permission.WAKE_LOCK" />[m
+[1mdiff --git a/app/src/main/java/com/example/vortex/storage/VirtualStorageManager.kt b/app/src/main/java/com/example/vortex/storage/VirtualStorageManager.kt[m
+[1mindex 7e042bd..4fd95dd 100644[m
+[1m--- a/app/src/main/java/com/example/vortex/storage/VirtualStorageManager.kt[m
+[1m+++ b/app/src/main/java/com/example/vortex/storage/VirtualStorageManager.kt[m
+[36m@@ -17,8 +17,10 @@[m [mclass VirtualStorageManager(private val context: Context) {[m
+ [m
+     fun getVirtualRoot(virtualSpaceName: String): File {[m
+         val sanitized = virtualSpaceName.replace(Regex("[^A-Za-z0-9_-]"), "_").ifBlank { "VortexSpace" }[m
+[31m-        val baseExternal = context.getExternalFilesDir(null) ?: context.filesDir[m
+[31m-        return File(baseExternal, "Android_$sanitized").apply { mkdirs() }[m
+[32m+[m[32m        val externalRoot = android.os.Environment.getExternalStorageDirectory()[m
+[32m+[m[32m            ?: context.getExternalFilesDir(null)[m
+[32m+[m[32m            ?: context.filesDir[m
+[32m+[m[32m        return File(externalRoot, "Android_$sanitized").apply { mkdirs() }[m
+     }[m
+ [m
+     fun getDataRoot(virtualSpaceName: String): File =[m
