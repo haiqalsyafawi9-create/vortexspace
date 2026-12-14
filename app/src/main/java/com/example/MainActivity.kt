@@ -145,7 +145,7 @@ class MainActivity : ComponentActivity() {
         }
         try {
             val storageManager = com.example.vortex.storage.VirtualStorageManager(applicationContext)
-            val spaceName = viewModel.uiState.value.virtualSpaceName.ifBlank { "VortexSpace" }
+            val spaceName = "VortexSpace"
             storageManager.getVirtualRoot(spaceName)
             storageManager.getDataRoot(spaceName)
             storageManager.getObbRoot(spaceName)
